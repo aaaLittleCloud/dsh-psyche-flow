@@ -1,71 +1,73 @@
 # dsh-psyche-flow
 
-为 DeepSeek Harness 的白名单聊天会话提供一套随时间演变的内心状态：**人格设定、八类情绪分布、困倦感、分类日程、cron 定时随机事件与淡忘记忆**。状态以系统提醒快照的形式注入提示词（内容不变零成本、变更时原位替换，token 用量有硬上限），并开放七个模型可调用的工具（日程、事件、配置、聊天检索）与 `/psyche` 会话指令。设计参考 dsh-fish-soul 与 dsh-fish-memory，零运行时依赖，数据仅存本机。
+**English** | [中文](README.zh-CN.md)
 
-## 功能概述
+A living inner world for whitelisted DeepSeek Harness chat sessions: **persona, eight-emotion distribution, sleepiness, classified schedules, cron random events, and fading memories**. State is injected as a system-reminder snapshot (no cost when unchanged, replaced in place when it changes, hard token cap), alongside seven model-callable tools (schedule, events, config, chat search) and the `/psyche` session command. Design inspired by dsh-fish-soul and dsh-fish-memory. Zero runtime dependencies; all data stays local.
 
-- **设置按会话独立**：会话选择区以下的设置（困倦参数、随机事件列表与开关、情绪递减速率、人格开关与文本）全部**按会话单独计算**—— 不同会话可以有不同的脾气、作息与随机事件。全局仅保留：白名单、时区、注入预算与刷新粒度、全局默认人格、记忆配置、情绪更新的费用开关、主日程。config 中的对应键作为**新会话模板**使用，不影响已有会话。
-- **人格**：每个会话可单独设定角色文本（留空使用全局默认人格），并带独立的注入开关（避免与其他人格插件冲突）。人格段置于注入状态块的开头，仅对白名单会话生效。
-- **情绪分布（模型自主维护）**：八类情绪（愉悦 / 悲伤 / 愤怒 / 平静 / 恐惧 / 厌恶 / 惊讶 / 轻蔑）以百分比表示，总和恒为 100%，不会溢出或归零。各情绪按自身半衰期回归平静（默认：惊讶 0.5 小时、愤怒 1.5 小时、恐惧 2 小时、厌恶 3 小时、轻蔑 4 小时、愉悦 4 小时、悲伤 6 小时），**半衰期可在面板按人格脾气逐类调整**。每轮对话结束后，由当前会话模型回顾对话内容，输出新分布（带置信度，低于门槛跳过），与当前分布按 6:4 平滑混合（可配置防抖、超时保护；失败时自动跳过；可关闭）。
-- **困倦感（单一变量）**：0–100，0=完全清醒、100=困到极限，默认（清醒常态）为 25。回复长度增加困倦值（速率可调），睡眠与休息类日程恢复，空闲时向 25 收敛。困倦程度按**每 10 分一档共 10 档**注入语气引导（从"精神饱满、轻快积极"到"困得睁不开眼、只回最必要的话"）—— 仅提示词层面的软性引导，不做输出截断。
-- **分类日程（主/子两级）**：七类（睡眠 / 休息 / 工作 / 运动 / 社交 / 娱乐 / 其他），各类定义每小时困倦变化与情绪偏向，进行中的活动会使情绪分布缓慢向该类型的偏向漂移。**主日程全局共享；每个会话另有专属子日程**（模型在该会话用 `psyche_schedule_set` 写入，仅该会话可见生效，面板带「专属」徽标）。模型默认只改当前会话的专属日程；**仅在你明确要求时**才修改全局主日程（工具 `scope` 参数）。面板仅提供只读的今日视图（"现在"标记按时间插入）；支持未来一年内任意日期与每周循环。
-- **cron 随机事件（定时掷骰）**：`cron` 表达式（分钟 小时 星期 日期 月份，支持 `*`、列表、范围与步进，字段间为 AND 语义；**星期与日期/月份互斥，只能设置一侧**）决定掷骰时机，`probability` 决定事件是否发生。互斥组内事件的 cron 必须完全一致，且组内概率之和不超过 1（交互式保存硬校验）。模型可通过 `psyche_event_set` / `psyche_event_query` 配置**当前会话**的随机事件。
-- **淡忘记忆（按会话隔离，两级）**：① 碎片记忆：鲜活度随时间衰减（越久越模糊），命中时注入 top N，面板可检视/搜索/增删改；② **情节记忆**：当天对话超过阈值（默认 800 字）时压缩为"事件"（摘要+详情+关键词），越久越简短（遗忘曲线 f(n) 压缩预算，保底 10%），常驻摘要进上下文，关键词命中注入**更完整的详情**；当天无对话不生成；批量重压缩每天最多一次。两者都持久化于本地，不受上下文压缩或溢出影响。可选模型自动提炼（默认关闭）。
-- **模型可配置全部设置**：`psyche_config_set` / `psyche_config_query` 允许模型修改人格、开关、情绪更新、困倦参数、随机事件开关、记忆参数等；会话白名单仅可在面板中管理。
-- **聊天记录检索**：`psyche_chat_search` 允许模型在本会话的聊天记录中按关键词全文检索（返回时间、说话方与摘要），仅限当前会话。
-- **透明与可预见**：面板提供完整注入预览（原文 + 预算占用）、心情历史（最近 10 次调整时间）、未来 24 小时掷骰预告（含冷却状态）。
-- **记忆面板**：按会话检视/搜索/增删改记忆（重要度、关键词、「上次想起」标记）；中文词典分词召回（1555 词最长匹配）。
-- **情绪更新置信度门槛**：模型对情绪判断给出置信度，低于门槛（默认 50）时跳过更新并记入工具日志。
-- **会话控制**：会话内可发 `/psyche off` 暂停该会话的注入与更新、`/psyche on` 恢复；子代理会话永不注入。
-- **数据可携带**：面板「数据」卡一键导出全部状态（配置/主日程/各会话）为 JSON，或导入备份（自动备份现有数据）。
-- **白名单严格门控**：仅勾选的会话（上限 10 个）会被注入提示词、可见模型工具并记录状态变量；归档会话自动过滤；切换会话需确认。取消勾选后停止更新，历史数据保留。
+## Features
 
-## 设置面板
+- **Per-session settings**: everything below the session picker (sleepiness parameters, random event list and switch, emotion duration, persona switch and text) is computed **per session** — different sessions can have different temperaments, routines, and random events. Global only: whitelist, timezone, injection budget and refresh granularity, global default persona, memory config, emotion-update cost switch, and the master schedule. Same-named config keys act as **templates for new sessions** and never affect existing ones.
+- **Persona**: each session can set its own character text (leave blank for the global default) with an independent injection switch (so it never fights other persona plugins). The persona block sits at the very beginning of the injected state, only for whitelisted sessions.
+- **Emotion distribution (model-maintained)**: eight emotions (joy / sadness / anger / calm / fear / disgust / surprise / contempt) as percentages that always sum to 100% — mathematically unable to overflow or hit zero. Each emotion returns to calm with its own half-life (defaults: surprise 0.5 h, anger 1.5 h, fear 2 h, disgust 3 h, contempt 4 h, joy 4 h, sadness 6 h); **durations are per-emotion adjustable in the panel to match a persona's temperament** (larger = it lasts longer). After each turn the current session's model reviews the conversation and outputs a new distribution (with a confidence score; below the threshold it is skipped), blended 6:4 with the current one (debounce, timeout protection, silent skip on failure, can be disabled).
+- **Sleepiness (single variable)**: 0–100, 0 = wide awake, 100 = exhausted; default (well-rested state) is 25. Reply length adds sleepiness (rate adjustable), sleep/rest schedules recover it, idle time converges back to 25. Ten tone tiers (one per 10 points, from "energetic and upbeat" to "barely keeping your eyes open") are injected as **soft guidance** — prompt-level shaping only, never output truncation.
+- **Classified schedule (master + sub)**: seven types (sleep / rest / work / sport / social / leisure / other), each defining hourly sleepiness change and emotion bias; the ongoing activity slowly drifts the emotion distribution toward its bias. **The master schedule is shared globally; each session additionally has its own sub-schedule** (written by the model via `psyche_schedule_set`, visible and effective only in that session, marked "Exclusive" in the panel). By default the model only edits the current session's sub-schedule; the global master schedule is changed **only on your explicit request** (tool `scope` parameter). The panel shows a read-only today view with a "now" marker; any date within the next year and weekly recurrence are supported.
+- **cron random events (timed dice rolls)**: a `cron` expression (minute hour weekday date month, supporting `*`, lists, ranges, and steps; fields combine with AND; **weekday and date/month are mutually exclusive — set only one side**) decides when to roll, `probability` decides whether it happens. Events in the same exclusive group must share an identical cron and their probabilities must sum to ≤ 1 (hard validation on save). The model configures **the current session's** events via `psyche_event_set` / `psyche_event_query`.
+- **Fading memory (per session, two tiers)**: ① fragment memories: freshness decays over time (the older, the fainter); recalled hits inject top N; the panel can browse/search/add/edit/delete them; ② **episodic memory**: when a day's conversation exceeds a threshold (default 800 chars) it is compressed into an "episode" (summary + detail + keywords); the older the episode, the shorter its budget (forgetting curve f(n), floored at 10%), the summary stays in context, and a keyword hit injects the **fuller detail**; days without conversation generate nothing; batch re-compression happens at most once per day. Both persist locally, unaffected by context compression or overflow. Optional model auto-extraction (off by default).
+- **Model-configurable settings**: `psyche_config_set` / `psyche_config_query` let the model change persona, switches, emotion updates, sleepiness parameters, random-event switches, memory parameters, and more; the session whitelist can only be managed in the panel.
+- **Chat history search**: `psyche_chat_search` lets the model full-text search this session's chat history by keyword (returns time, speaker, and excerpt) — current session only.
+- **Transparency & predictability**: the panel shows the complete injection preview (full text + budget usage), mood history (last 10 update times), and a 24-hour roll preview (trigger times, probabilities, cooldowns).
+- **Memory panel**: browse/search/add/edit/delete memories per session (importance, keywords, "recalled" badge); Chinese dictionary-based word segmentation for recall (1555 words, longest-match).
+- **Emotion-update confidence gate**: the model scores its own judgment; below the threshold (default 50) the update is skipped and logged — a wrong guess never speaks through the AI.
+- **Session control**: send `/psyche off` in a chat to pause injection and updates for that session, `/psyche on` to resume; subagent sessions are never injected.
+- **Portable data**: the panel's "Data" card exports all state (config, master schedule, all sessions) as JSON in one click, or imports a backup (existing data is backed up automatically).
+- **Strict whitelist gating**: only checked sessions (max 10) get injection, visible tools, and recorded state; archived sessions are filtered out; switching sessions requires confirmation. Unchecking stops updates; history is kept.
 
-设置 → 心灵流动，包含以下区域（说明文档位于面板底部）：
+## Settings panel
 
-1. 会话白名单（多选下拉，草稿确认流）
-2. 会话选择区（选中会话驱动以下各卡）
-3. 情绪（主情绪、滑动条调整、每类情绪保持时长、困倦感展示与设置、重置）
-4. 日程表（主日程 + 该会话专属日程的今日视图，专属条目带徽标）
-5. 人格设定（按会话独立的人格与注入开关，留空使用全局默认）
-6. 记忆（碎片记忆检视/增删改 + 情节记忆开关与列表）
-7. 随机事件（名称列表手风琴、cron 五段输入、掷骰预告）
-8. 注入预览（完整注入块原文 + 预算占用）
-9. 数据（导出 / 导入备份）
-10. 说明书
+Settings → Psyche flow (说明文档位于面板底部 / manual at the bottom):
 
-## 数据存储
+1. Session whitelist (multi-select dropdown, draft-confirm flow)
+2. Session picker (the selected session drives all cards below)
+3. Emotions (primary emotion, sliders, per-emotion duration, sleepiness display & settings, reset)
+4. Schedule (today view of master + this session's exclusive entries, badge-marked)
+5. Persona (per-session persona text and injection switch; blank = global default)
+6. Memory (fragment memory browse/add/edit/delete + episodic memory switch and list)
+7. Random events (accordion list editor, five-field cron input, roll preview)
+8. Injection preview (full injected block + budget usage)
+9. Data (export / import backup)
+10. Manual
 
-`$DSH_HOME/dsh-psyche-flow/`：`config.json`、`schedule.json`（全局）与 `sessions/<会话id>.json`（按会话隔离的情绪、困倦感与记忆）。文件均为可读 JSON，写入采用原子替换；文件损坏时自动备份并回退默认值。
+## Data storage
 
-## 安装
+`$DSH_HOME/dsh-psyche-flow/`: `config.json`, `schedule.json` (global) and `sessions/<session-id>.json` (per-session emotions, sleepiness, and memories). All files are readable JSON written atomically; corrupted files are backed up automatically and fall back to defaults.
 
-方式一：DSH → 设置 → 插件 → 添加插件（本地目录）→ 选择本目录。
-方式二：在 DSH 插件管理器中粘贴 `dsh-psyche-flow`（npm 安装）。
-方式三：命令行 `dsh plugin --profile desktop add dsh-psyche-flow`。
-安装后重启 DSH，并在 设置 → 心灵流动 中勾选白名单会话。
+## Installation
 
-## 隐私说明
+Option 1: DSH → Settings → Plugins → Add plugin (local directory) → pick this directory.
+Option 2: paste `dsh-psyche-flow` in the DSH plugin manager (npm install).
+Option 3: CLI — `dsh plugin --profile desktop add dsh-psyche-flow`.
+Restart DSH, then whitelist sessions under Settings → Psyche flow.
 
-数据仅存储于本机明文 JSON 文件。情绪自动更新与记忆自动提炼会调用 DSH 当前会话模型（可能产生调用费用），两者均可关闭。插件不收集或上传任何数据。
+## Privacy
 
-## 开发
+All data stays on your machine as plain JSON files. Emotion auto-updates and memory auto-extraction use DSH's current session model (may incur call costs); both can be disabled. The plugin collects or uploads nothing.
 
-- 测试：`npm test`（node --test，覆盖全部模块与宿主链路）。
-- 接口契约与设计记录见仓库内 `CONTRACT.md`、`MOOD-V2.md`、`SCHEDULE-TYPES.md`、`CRON-EVENTS.md`、`PERSONA-HARDEN.md`。
+## Development
 
-## 许可
+- Tests: `npm test` (node --test, 226 tests covering all modules and host wiring).
+- Interface contracts and design records: `CONTRACT.md`, `MOOD-V2.md`, `SCHEDULE-TYPES.md`, `CRON-EVENTS.md`, `PERSONA-HARDEN.md`, `SESSION-SCOPED.md`, `UNIFIED-SLEEPINESS.md`, `EPISODIC-MEMORY.md`.
 
-MIT。图标为原创矢量图。
+## License
 
-## 致谢与设计参考
+MIT. The icon is original vector artwork.
 
-本插件为独立实现，未包含以下项目的代码；设计思路参考并致谢：
+## Acknowledgments & design references
 
-- [dsh-fish-soul](https://github.com/Britneycode/dsh-fish-soul)（Britneycode）—— 作息驱动的角色生活设计。
-- [dsh-feiyu-mood](https://github.com/Yuuyuko-uu/dsh-feiyu-mood)（Yuuyuko-uu，Yuuyuko-uu 插件许可 1.2）—— 每轮模型自主判断心情、置信度门槛与"一次变化只说一次"。
-- [dsh-fish-memory](https://github.com/Yuuyuko-uu/dsh-fish-memory)（Yuuyuko-uu，Yuuyuko-uu 插件许可 1.2）—— 鲜活度淡忘、证据检索召回。
-- [dsh-daily-schedule](https://github.com/aa1355721445-lgtm/dsh-daily-schedule)（aa1355721445-lgtm，MIT）—— 日程注入的"说话方式"与人设联动。
+This plugin is an independent implementation and contains no code from the projects below; the design ideas are referenced with thanks:
 
-「Yuuyuko-uu 插件许可 1.2」允许安装、修改与商用，要求再分发时保留署名与原仓库说明；本插件未再分发其代码，仅在此按该许可精神署名致谢。
+- [dsh-fish-soul](https://github.com/Britneycode/dsh-fish-soul) (Britneycode) — routine-driven character life design.
+- [dsh-feiyu-mood](https://github.com/Yuuyuko-uu/dsh-feiyu-mood) (Yuuyuko-uu, Yuuyuko-uu Plugin License 1.2) — per-turn model mood judgment, confidence gating, and "say a change only once".
+- [dsh-fish-memory](https://github.com/Yuuyuko-uu/dsh-fish-memory) (Yuuyuko-uu, Yuuyuko-uu Plugin License 1.2) — freshness-based forgetting and evidence-based recall.
+- [dsh-daily-schedule](https://github.com/aa1355721445-lgtm/dsh-daily-schedule) (aa1355721445-lgtm, MIT) — "speaking style" for schedule injection and persona integration.
+
+The "Yuuyuko-uu Plugin License 1.2" allows installation, modification, and commercial use, and requires attribution and original-repo disclosure upon redistribution; this plugin redistributes none of their code and credits them here in that spirit.
