@@ -1,0 +1,7 @@
+# dsh bundle patch: inserts this plugin into a profile's layer stack.
+#
+# `name` is relative on purpose: DSH anchors it beside this file, so the row
+# loads this bundle's own index.js whatever the install folder is called.
+- insert:
+    - id: psyche-flow
+      name: './index.js'

@@ -1,0 +1,55 @@
+{
+  "name": "dsh-psyche-flow",
+  "version": "1.0.0",
+  "description": "Living inner state for whitelisted chat sessions: a token-budgeted block with persona, emotion distribution, sleepiness, classified schedule, cron random events and fading memories, plus tools the model can use to manage them.",
+  "type": "module",
+  "main": "index.js",
+  "author": "aaaLittleCloud",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": ">=0.2.0"
+  },
+  "scripts": {
+    "test": "node --test test/config.test.mjs test/schedule.test.mjs test/emotions.test.mjs test/energy.test.mjs test/events.test.mjs test/memory.test.mjs test/budget.test.mjs test/host.test.mjs"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "persona",
+    "emotion",
+    "schedule",
+    "sleepiness",
+    "cron",
+    "memory"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-connection"
+      ],
+      "platform": "web"
+    }
+  }
+}
