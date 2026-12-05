@@ -172,6 +172,7 @@ window.__ModuleLoader__.load({
       const e = raw !== null && typeof raw === 'object' ? raw : {}
       return {
         drainPerReplyChar: String(e.drainPerReplyChar ?? 0.01),
+        idlePerHour: String(e.idlePerHour ?? 0.5),
       }
     }
 
@@ -194,7 +195,7 @@ window.__ModuleLoader__.load({
     function toSessionForm(st) {
       const s = st !== null && typeof st === 'object' ? st : {}
       const raw = Number(s.sleepiness)
-      return { sleepiness: String(Math.round(clamp(Number.isFinite(raw) ? raw : 25, 0, 100))) }
+      return { sleepiness: String(Math.round(clamp(Number.isFinite(raw) ? raw : 0, 0, 100))) }
     }
 
     /** Seven slider percentages (calm excluded — it fills the remainder). */
@@ -240,7 +241,7 @@ window.__ModuleLoader__.load({
         refresh: '刷新',
         refreshedLabel: '已刷新',
         injectionPreviewTitle: '注入预览',
-        previewEmpty: '该会话暂无注入（可能未在白名单或刚启用）。',
+        previewEmpty: '该会话暂无注入（刚启用或尚未对话时为空）。',
         previewMeta: (n, budget, time) => `${n} 字 · 预算 ${budget} · 时间 ${time}`,
         moodHistoryTitle: '心情历史',
         eventPreviewTitle: '掷骰预告',
@@ -320,7 +321,7 @@ window.__ModuleLoader__.load({
         resetEmotionsLabel: '重置为基线',
         decayTitle: '情绪保持时长（小时）',
         decayHint: '数值越大，这种情绪保持越久；越小消退越快。',
-        saveDecay: '保存递减速率',
+        saveDecay: '保存',
         energyPrefix: '困倦感',
         energyAdjust: '困倦感（0–100）',
         save: '保存',
@@ -329,6 +330,7 @@ window.__ModuleLoader__.load({
         energyLabels: ['精神饱满', '清醒', '有点困', '困倦', '困得不行'],
         calmRemainder: (n) => `平静 = ${n}%`,
         fieldDrain: '回复消耗速率（回复越长越困）',
+        fieldIdle: '空闲增长速率（每小时）',
         eventsTitle: '随机事件',
         eventsEnabled: '启用随机事件',
         eventsEmpty: '暂无事件。',
@@ -361,9 +363,9 @@ window.__ModuleLoader__.load({
           {
             title: '一、这是什么',
             lines: [
-              '给白名单会话里的 AI 装上「会累、会开心、有作息」的人设：它的情绪、困倦感与日程会随时间自然变化，并体现在每一次回复的语气里。',
+              '给白名单会话里的 AI 赋予「会累、会开心、有作息」的人格：它的情绪、困倦感与日程会随时间自然变化，并体现在每一次回复的语气里。',
               '所有状态只存在本机、不联网；你随时可以在面板里查看或关掉。',
-              '会话选择区以下的设置（情绪、困倦、人格、事件、递减速率等）均按会话独立保存；全局仅保留白名单、时区、预算、记忆、主日程与全局默认人格。',
+              '会话选择区以下的设置（情绪、困倦、人格、事件、情绪保持时长等）均按会话独立保存；全局仅保留白名单、时区、预算、记忆、主日程与全局默认人格。',
             ],
           },
           {
@@ -380,7 +382,7 @@ window.__ModuleLoader__.load({
               '每个会话都可以单独设定人格：在「人格设定」卡里写（例如：温柔耐心的伙伴），留空则使用全局默认人格（输入框灰色提示文字即默认）。',
               '它只在白名单会话中生效，出现在状态信息的最开头，影响 AI 的说话方式与情绪表达。',
               '人格注入可以关闭，避免与其他人格插件冲突（开关在「人格设定」卡里）。',
-              '全局默认人格只能让 AI 修改：对白名单会话说「把我的人设改成…」，AI 会用 psyche_config_set 写入。',
+              '全局默认人格只能让 AI 修改：对白名单会话说「把我的人格改成…」，AI 会用 psyche_config_set 写入。',
             ],
           },
           {
@@ -397,8 +399,8 @@ window.__ModuleLoader__.load({
           {
             title: '五、困倦感',
             lines: [
-              '困倦感是单一变量：0 = 完全清醒，100 = 困到极限，默认 25。',
-              '回复越长越困；睡觉、休息会恢复；工作、运动消耗最快。',
+              '困倦感是单一变量：0 = 完全清醒，100 = 困到极限，默认 0。',
+              '困倦只增不减：空闲时每小时缓慢增加、回复增加、工作/运动等增加更多；只有睡眠/休息类日程会让它减少。',
               '软引导按困倦感每 10 分一档（0-9 精神饱满 … 90+ 困得睁不开眼），困倦越高回复越简短。',
             ],
           },
@@ -409,7 +411,7 @@ window.__ModuleLoader__.load({
               '面板里的「日程表」是只读的，最上面「现在」那一行会跟着时间走，进行中的事项会高亮。',
               '想改日程？直接对 AI 说，例如：「帮我把健身加到每周一、三、五 20:00」；AI 会用工具批量写入（专属日程），支持未来一年内的任意日期和每周循环。',
               '每条日程都有一个类型（睡眠、休息、工作、运动、社交、娱乐、其他），类型决定这段时间的困倦与情绪：运动 → 更累但更开心；工作 → 平静下降；睡眠/休息 → 恢复并回归平静。',
-              'AI 也能帮你改设置：直接对白名单会话说「把情绪更新关掉」「把我的人设改成…」，AI 会用 psyche_config_set 修改（会话白名单本身只能在面板改）。它还能帮你查找本会话的聊天记录（如问「我之前说过什么关于…？」）。',
+              'AI 也能帮你改设置：直接对白名单会话说「把情绪更新关掉」「把我的人格改成…」，AI 会用 psyche_config_set 修改（会话白名单本身只能在面板改）。它还能帮你查找本会话的聊天记录（如问「我之前说过什么关于…？」）。',
             ],
           },
           {
@@ -457,7 +459,7 @@ window.__ModuleLoader__.load({
         refresh: 'Refresh',
         refreshedLabel: 'Refreshed',
         injectionPreviewTitle: 'Injection preview',
-        previewEmpty: 'No injection for this session yet (it may not be whitelisted, or was just enabled).',
+        previewEmpty: 'No injection for this session yet (it appears after the first turn).',
         previewMeta: (n, budget, time) => `${n} chars · budget ${budget} · ${time}`,
         moodHistoryTitle: 'Mood history',
         eventPreviewTitle: 'Dice roll preview',
@@ -546,6 +548,7 @@ window.__ModuleLoader__.load({
         energyLabels: ['Wide awake', 'Alert', 'A bit drowsy', 'Sleepy', 'Struggling to stay awake'],
         calmRemainder: (n) => `Calm = ${n}%`,
         fieldDrain: 'Reply drain rate (longer replies make you sleepier)',
+        fieldIdle: 'Idle increase per hour',
         eventsTitle: 'Random events',
         eventsEnabled: 'Enable random events',
         eventsEmpty: 'No events.',
@@ -614,8 +617,8 @@ window.__ModuleLoader__.load({
           {
             title: '5. Sleepiness',
             lines: [
-              'Sleepiness is a single value: 0 = wide awake, 100 = exhausted; the default is 25.',
-              'Longer replies make it sleepier; sleep and rest recover it; work and sport drain it fastest.',
+              'Sleepiness is a single value: 0 = wide awake, 100 = exhausted; the default is 0.',
+              'It only grows: slowly every idle hour, more with replies, and even more during work/sport; only sleep/rest schedule entries reduce it.',
               'Soft guidance has 10 tiers, one per 10 points (0-9 full of energy … 90+ barely keeping your eyes open): the sleepier it gets, the shorter the replies.',
             ],
           },
@@ -951,7 +954,7 @@ window.__ModuleLoader__.load({
           h(Field, { label: copy.evCronProbability }, h('input', { name: `pf-ev-prob-${props.index}`, className: 'pf-cfg__inp', type: 'number', min: 0, max: 1, step: 0.05, value: event.probability, onChange: set('probability') })),
           h(Field, { label: copy.evCooldown }, h('input', { name: `pf-ev-cool-${props.index}`, className: 'pf-cfg__inp', type: 'number', min: 0, max: 30, step: 1, value: event.cooldownDays, onChange: set('cooldownDays') })),
           h(Field, { label: copy.evDuration }, h('input', { name: `pf-ev-dur-${props.index}`, className: 'pf-cfg__inp', type: 'number', min: 1, max: 1440, step: 5, value: event.durationMinutes, onChange: set('durationMinutes') })),
-          h(Field, { label: copy.evSleepinessDelta }, h('input', { name: `pf-ev-sl-${props.index}`, className: 'pf-cfg__inp', type: 'number', step: 1, value: event.sleepinessDelta, onChange: set('sleepinessDelta') })),
+          h(Field, { label: copy.evSleepinessDelta }, h('input', { name: `pf-ev-sl-${props.index}`, className: 'pf-cfg__inp', type: 'number', min: -50, max: 50, step: 1, value: event.sleepinessDelta, onChange: set('sleepinessDelta') })),
         ),
         h('div', { className: 'pf-cfg__emots' },
           h('span', { className: 'pf-cfg__emotsLabel' }, copy.evEmotions),
@@ -1122,8 +1125,8 @@ window.__ModuleLoader__.load({
       const [now, setNow] = useState(null)
       const [eventDraft, setEventDraft] = useState([])
       const [evRequiredAttempted, setEvRequiredAttempted] = useState(false)
-      const [energyForm, setEnergyForm] = useState({ drainPerReplyChar: '0.01' })
-      const [sessionForm, setSessionForm] = useState({ sleepiness: '25' })
+      const [energyForm, setEnergyForm] = useState({ drainPerReplyChar: '0.01', idlePerHour: '0.5' })
+      const [sessionForm, setSessionForm] = useState({ sleepiness: '0' })
       const [emotionForm, setEmotionForm] = useState(() => toEmotionForm(null))
       const [personaForm, setPersonaForm] = useState('')
       const [decayForm, setDecayForm] = useState(() => toDecayForm(null))
@@ -1535,8 +1538,11 @@ window.__ModuleLoader__.load({
         setMsgs((m) => ({ ...m, sleep: { ok: '', err: '' } }))
         try {
           const patch = {}
-          if (dirtyRef.current.session === true) patch.sleepiness = toNum(sessionForm.sleepiness, 25, 0, 100)
-          if (dirtyRef.current.energy === true) patch.sleepinessCfg = { drainPerReplyChar: toNum(energyForm.drainPerReplyChar, 0.01, 0, 1) }
+          if (dirtyRef.current.session === true) patch.sleepiness = toNum(sessionForm.sleepiness, 0, 0, 100)
+          if (dirtyRef.current.energy === true) patch.sleepinessCfg = {
+            drainPerReplyChar: toNum(energyForm.drainPerReplyChar, 0.01, 0, 1),
+            idlePerHour: toNum(energyForm.idlePerHour, 0.5, 0, 100),
+          }
           await api('/session', { method: 'POST', body: JSON.stringify({ sessionId: id, patch }) })
           const stash = sessionDraftsRef.current.get(id)
           if (stash !== undefined) {
@@ -1593,14 +1599,14 @@ window.__ModuleLoader__.load({
             const base = cat !== undefined ? Number(cat.baseline) : 0
             emotions[eid] = Number.isFinite(base) ? clamp(base, 0, 1) : 0
           }
-          await api('/session', { method: 'POST', body: JSON.stringify({ sessionId: id, patch: { emotions, sleepiness: 25 } }) })
+          await api('/session', { method: 'POST', body: JSON.stringify({ sessionId: id, patch: { emotions, sleepiness: 0 } }) })
           const stash = sessionDraftsRef.current.get(id)
           if (stash !== undefined) {
             delete stash.emotions
             delete stash.sleepiness
           }
           markDirty('emotions', false)
-          setSessionForm({ sleepiness: '25' })
+          setSessionForm({ sleepiness: '0' })
           markDirty('session', false)
           await refresh()
         })
@@ -2096,7 +2102,10 @@ window.__ModuleLoader__.load({
                         h('input', { name: 'pf-sess-sleepiness', className: 'pf-cfg__inp', type: 'number', min: 0, max: 100, step: 1, value: sessionForm.sleepiness, onChange: (e) => { setSessionForm({ ...sessionForm, sleepiness: e.target.value }); markDirty('session', true) } }),
                       ),
                       h(Field, { label: copy.fieldDrain },
-                        h('input', { name: 'pf-en-drain', className: 'pf-cfg__inp', type: 'number', min: 0, max: 1, step: 0.01, value: energyForm.drainPerReplyChar, onChange: (e) => { setEnergyForm({ ...energyForm, drainPerReplyChar: e.target.value }); markDirty('energy', true) } }),
+                        h('input', { name: 'pf-en-drain', className: 'pf-cfg__inp', type: 'number', min: 0, max: 1, step: 0.001, value: energyForm.drainPerReplyChar, onChange: (e) => { setEnergyForm({ ...energyForm, drainPerReplyChar: e.target.value }); markDirty('energy', true) } }),
+                      ),
+                      h(Field, { label: copy.fieldIdle },
+                        h('input', { name: 'pf-en-idle', className: 'pf-cfg__inp', type: 'number', min: 0, max: 20, step: 0.1, value: energyForm.idlePerHour, onChange: (e) => { setEnergyForm({ ...energyForm, idlePerHour: e.target.value }); markDirty('energy', true) } }),
                       ),
                     ),
                     h('div', { className: 'pf-cfg__actions' },

@@ -365,6 +365,7 @@ test('/state：返回 config/schedule/sessions/state（含 emotions/energy）/di
     assert.ok(body.state.lastMoodUpdate && typeof body.state.lastMoodUpdate === 'object', 'state 应含 lastMoodUpdate');
     assert.equal(typeof body.state.sleepiness, 'number', '宿主必须提供 sleepiness 字段');
     assert.ok(body.state.sleepiness >= 0 && body.state.sleepiness <= 100);
+    assert.ok(body.state.sleepiness < 1, `新会话困倦感基线 0（实际 ${body.state.sleepiness}）`);
     assert.ok(body.diagnostics && typeof body.diagnostics === 'object');
     assert.ok(body.today && typeof body.today === 'object', '/state 应返回 today 字段');
     assert.equal(typeof body.today.dateISO, 'string');
@@ -813,7 +814,7 @@ test('随机事件 cron 化：匹配分钟（* * * * *）掷骰命中并应用�
     assert.ok(body.state.activeEffects.some((e) => e.eventId === 'cron-hit'), '命中后 activeEffects 记录事件');
     // joy 基线 0.06 + 0.10 → applyEmotionDeltas 归一：0.16/1.1 ≈ 0.1455。
     assert.ok(body.state.emotions.joy > 0.1 && body.state.emotions.joy < 0.2, `joy 因 emotionDeltas 上升（实际 ${body.state.emotions.joy}）`);
-    assert.ok(Math.abs(body.state.sleepiness - 28) < 0.5, `sleepiness +3 → 28（实际 ${body.state.sleepiness}）`);
+    assert.ok(Math.abs(body.state.sleepiness - 3) < 0.5, `sleepiness 0+3 → ≈3（实际 ${body.state.sleepiness}）`);
     assert.equal(typeof body.state.eventLastMinute['cron-hit'], 'string', 'eventLastMinute 已记录分钟闸');
 
     // 同分钟第二次访问：分钟闸阻止重掷 → 效果不叠加。
@@ -846,7 +847,7 @@ test('随机事件 cron 化：cron 不匹配当前分钟时不掷骰（probabili
     const body = await (await callRoute(registrations, `${BASE}/state?session=cron-2`, { method: 'GET' })).json();
     assert.equal(body.state.activeEffects.some((e) => e.eventId === 'cron-none'), false, 'cron 不匹配不触发');
     assert.ok(Math.abs(body.state.emotions.joy - 0.06) < 1e-6, 'joy 保持基线');
-    assert.ok(Math.abs(body.state.sleepiness - 25) < 0.5, 'sleepiness 保持基线 25');
+    assert.ok(body.state.sleepiness < 0.5, `sleepiness 保持基线 0（实际 ${body.state.sleepiness}）`);
   });
 });
 
@@ -1086,7 +1087,7 @@ test('POST /session：会话级设置 5 键 patch 生效且 /state 反映', asyn
       body: {
         sessionId: 'sc-1',
         patch: {
-          sleepinessCfg: { drainPerReplyChar: 0.05 },
+          sleepinessCfg: { drainPerReplyChar: 0.05, idlePerHour: 3 },
           personaEnabled: false,
           randomEventsEnabled: false,
           randomEvents: [makeEvent({ id: 'se-1', name: '会话事件', cron: '0 9 * * *', probability: 0.5 })],
@@ -1098,6 +1099,7 @@ test('POST /session：会话级设置 5 键 patch 生效且 /state 反映', asyn
     const body = await response.json();
     assert.equal(body.ok, true);
     assert.equal(body.state.sleepinessCfg.drainPerReplyChar, 0.05, 'sleepinessCfg 写入');
+    assert.equal(body.state.sleepinessCfg.idlePerHour, 3, 'idlePerHour 写入（双键）');
     assert.equal(body.state.personaEnabled, false, 'personaEnabled 写入');
     assert.equal(body.state.randomEventsEnabled, false, 'randomEventsEnabled 写入');
     assert.ok(body.state.randomEvents.some((e) => e.id === 'se-1'), 'randomEvents 写入');
@@ -1105,6 +1107,7 @@ test('POST /session：会话级设置 5 键 patch 生效且 /state 反映', asyn
 
     const stateBody = await (await callRoute(registrations, `${BASE}/state?session=sc-1`, { method: 'GET' })).json();
     assert.equal(stateBody.state.sleepinessCfg.drainPerReplyChar, 0.05, '/state 反映 sleepinessCfg');
+    assert.equal(stateBody.state.sleepinessCfg.idlePerHour, 3, '/state 反映 idlePerHour');
     assert.equal(stateBody.state.personaEnabled, false, '/state 反映 personaEnabled');
     assert.equal(stateBody.state.randomEventsEnabled, false, '/state 反映 randomEventsEnabled');
     assert.ok(stateBody.state.randomEvents.some((e) => e.id === 'se-1'), '/state 反映 randomEvents');
@@ -1376,7 +1379,7 @@ test('白名单门控：/state?session=非白名单 返回 state:null', async ()
   });
 });
 
-test('session/event：user/message 不改情绪（MOOD-V2）；回复消耗精力', async () => {
+test('session/event：user/message 不改情绪（MOOD-V2）；回复消耗困倦感', async () => {
   await withCtx([], async ({ registrations }) => {
     await callRoute(registrations, `${BASE}/config`, { method: 'POST', body: { whitelist: ['listener-1'] } });
     const listener = registrations.listeners.find((l) => l.event === 'session/event');
@@ -1394,14 +1397,14 @@ test('session/event：user/message 不改情绪（MOOD-V2）；回复消耗精�
       data: { source: { kind: 'user' }, content: [{ type: 'text', text: '你太过分' }] },
     });
 
-    // assistant 消息消耗精力（drainForReply，按 [...text].length 计）。
+    // assistant 消息消耗困倦感（drainForReply，按 [...text].length 计）。
     listener.handler({ id: 'listener-1' }, {
       type: 'assistant/message',
       data: { content: [{ type: 'text', text: '对不起，我刚刚说错话了。' }] },
     });
 
     const body = await (await callRoute(registrations, `${BASE}/state?session=listener-1`, { method: 'GET' })).json();
-    assert.ok(body.state.sleepiness > 25 && body.state.sleepiness < 26, `困倦感应为 25 再加回复消耗，实际 ${body.state.sleepiness}`);
+    assert.ok(body.state.sleepiness > 0 && body.state.sleepiness < 1, `困倦感为 0 再加回复消耗，实际 ${body.state.sleepiness}`);
     assert.equal(body.state.memories.length, 0, 'user 消息不再生成记忆');
     assert.ok(Math.abs(body.state.emotions.calm - 0.8) < 1e-6, `情绪保持基线平静 0.8（实际 ${body.state.emotions.calm}）`);
   });
@@ -1738,8 +1741,8 @@ test('日程分类情绪漂移：work 活动 2 小时后情绪向 bias 漂移且
     assert.ok(Math.abs(calm - 0.7) < 0.01, `calm=0.80+(0.55-0.80)×0.4≈0.70（实际 ${calm}）`);
     const sum = Object.values(body.state.emotions).reduce((a, b) => a + b, 0);
     assert.ok(Math.abs(sum - 1) < 1e-6, `漂移后分布和为 1（实际 ${sum}）`);
-    // work sleepinessPerHour=+6 × 2h → 25+12≈37。
-    assert.ok(Math.abs(body.state.sleepiness - 37) < 0.01, `工作增加困倦感（实际 ${body.state.sleepiness}）`);
+    // work sleepinessPerHour=+6 × 2h → 0+12≈12（新基线 0）。
+    assert.ok(Math.abs(body.state.sleepiness - 12) < 0.5, `工作增加困倦感（实际 ${body.state.sleepiness}）`);
   });
 });
 
@@ -1754,12 +1757,20 @@ test('日程分类困倦感：sleep 活动降低困倦、回归平静', async ()
     assert.equal(set.status, 200);
 
     const body = await (await callRoute(registrations, `${BASE}/state?session=sleepy-1`, { method: 'GET' })).json();
-    assert.ok(Math.abs(body.state.sleepiness - 1) < 0.01, `睡眠 −12/h×2 → 25−24=1（实际 ${body.state.sleepiness}）`);
-    // sleep bias calm 0.85（基线 0.80），bias 8 键和为 0.95（规格原文），
+    assert.ok(Math.abs(body.state.sleepiness) < 0.5, `睡眠 −12/h×2 → 0−24 钳制到 0（实际 ${body.state.sleepiness}）`);    // sleep bias calm 0.85（基线 0.80），bias 8 键和为 0.95（规格原文），
     // blendToward 混合后 normalize：calm=(0.6×0.8+0.4×0.85)/(1−0.05×0.4)=0.82/0.98≈0.8367。
     assert.ok(Math.abs(body.state.emotions.calm - 0.8367) < 0.01, `睡眠回归平静 ≈0.8367（实际 ${body.state.emotions.calm}）`);
     const sum = Object.values(body.state.emotions).reduce((a, b) => a + b, 0);
     assert.ok(Math.abs(sum - 1) < 1e-6, '分布和为 1');
+  });
+});
+
+test('困倦感只增不减：空闲按 idlePerHour 增长，不收敛', async () => {
+  await withCtx([], async ({ registrations }) => {
+    seedState('idle-1', { updatedAt: Date.now() - 2 * 3600e3, sleepinessAt: Date.now() - 2 * 3600e3, sleepiness: 10 });
+    await callRoute(registrations, `${BASE}/config`, { method: 'POST', body: { whitelist: ['idle-1'] } });
+    const body = await (await callRoute(registrations, `${BASE}/state?session=idle-1`, { method: 'GET' })).json();
+    assert.ok(body.state.sleepiness > 13 && body.state.sleepiness < 15, `空闲 2h → 10+2×2≈14（实际 ${body.state.sleepiness}）`);
   });
 });
 

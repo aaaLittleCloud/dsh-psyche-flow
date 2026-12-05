@@ -224,7 +224,7 @@ test('sanitizeConfig：emotions/sleepinessCfg/events/memory 子字段钳制', ()
   assert.equal(out.emotions.categories.length, 8);
   assert.equal(out.emotions.categories.find((c) => c.id === 'joy').baseline, 1);
   assert.equal(out.emotions.categories.find((c) => c.id === 'calm').halfLifeHours, null);
-  assert.deepEqual(out.sleepinessCfg, { drainPerReplyChar: 1 });
+  assert.deepEqual(out.sleepinessCfg, { drainPerReplyChar: 1, idlePerHour: 2 });
   assert.equal('energy' in out, false); // 旧键丢弃
   assert.equal(out.randomEvents[0].probability, 1); // 旧 dailyProbability 迁移并钳制
   assert.equal(out.randomEvents[0].cron, '0 9 * * *'); // 迁移默认 cron
@@ -281,7 +281,7 @@ test('sanitizeConfig：scheduleTypes 清洗——未知 id 丢弃、缺失补齐
   assert.equal(normal.emotionBias, null);
   // 旧 energy 键被丢弃
   assert.equal('energy' in out, false);
-  assert.deepEqual(out.sleepinessCfg, { drainPerReplyChar: 0.01 });
+  assert.deepEqual(out.sleepinessCfg, { drainPerReplyChar: 0.01, idlePerHour: 2 });
   // 缺省 → §1 完整默认七类（正向 = 更困）
   const def = sanitizeConfig(null).scheduleTypes;
   assert.equal(def.length, 7);
@@ -320,7 +320,7 @@ test('defaultSessionState：§3 字段完整、updatedAt/sleepinessAt 同一时�
   assert.equal(s.sessionId, 'sid-1');
   assert.equal(s.updatedAt, s.sleepinessAt);
   assert.equal(typeof s.updatedAt, 'number');
-  assert.equal(s.sleepiness, 25);
+  assert.equal(s.sleepiness, 0);
   assert.equal(s.lastRecallAt, 0);
   assert.equal(s.persona, '');
   assert.equal(s.injectionEnabled, true);
@@ -346,7 +346,7 @@ test('defaultSessionState：§3 字段完整、updatedAt/sleepinessAt 同一时�
 
 test('defaultSessionState：会话级设置默认值 = config DEFAULTS 模板（深拷贝隔离）', () => {
   const s = defaultSessionState('sid-2');
-  assert.deepEqual(s.sleepinessCfg, { drainPerReplyChar: 0.01 });
+  assert.deepEqual(s.sleepinessCfg, { drainPerReplyChar: 0.01, idlePerHour: 2 });
   assert.equal(s.personaEnabled, true);
   assert.equal(s.randomEventsEnabled, true);
   assert.deepEqual(s.randomEvents, DEFAULTS.randomEvents);
@@ -362,7 +362,7 @@ test('defaultSessionState：会话级设置默认值 = config DEFAULTS 模板（
 
 test('sanitizeSessionState：结构缺失补默认、旧字段丢弃、非法值钳制', () => {
   const s = sanitizeSessionState(null);
-  assert.equal(s.sleepiness, 25);
+  assert.equal(s.sleepiness, 0);
   assert.deepEqual(s.emotions, DEFAULT_EMOTIONS());
   assert.deepEqual(s.lastMoodUpdate, { at: 0, reason: '' });
   assert.deepEqual(s.memories, []);
@@ -534,7 +534,7 @@ test('sanitizeSessionState：会话级设置五字段清洗（sleepinessCfg/emot
     randomEventsEnabled: false,
     randomEvents: [{ id: 'e', cron: 'banana', probability: 5 }],
   });
-  assert.deepEqual(s.sleepinessCfg, { drainPerReplyChar: 1 });
+  assert.deepEqual(s.sleepinessCfg, { drainPerReplyChar: 1, idlePerHour: 2 });
   assert.equal(s.emotionCategories.length, 8); // 缺 id 补默认、未知 id 丢弃
   assert.equal(s.emotionCategories.find((c) => c.id === 'joy').halfLifeHours, 0.5);
   assert.equal(s.personaEnabled, true); // 非布尔回 true
@@ -544,7 +544,7 @@ test('sanitizeSessionState：会话级设置五字段清洗（sleepinessCfg/emot
   assert.equal(s.randomEvents[0].probability, 1);
   // 缺省 → 与 config DEFAULTS 相同的模板值（内容一致、新对象）
   const d = sanitizeSessionState(null);
-  assert.deepEqual(d.sleepinessCfg, { drainPerReplyChar: 0.01 });
+  assert.deepEqual(d.sleepinessCfg, { drainPerReplyChar: 0.01, idlePerHour: 2 });
   assert.deepEqual(d.randomEvents, DEFAULTS.randomEvents);
   assert.deepEqual(d.emotionCategories, DEFAULTS.emotions.categories);
   assert.equal(d.personaEnabled, true);
@@ -554,7 +554,7 @@ test('sanitizeSessionState：会话级设置五字段清洗（sleepinessCfg/emot
 test('saveSessionState / loadSessionState：往返与 sessionId 回填', () => {
   const out = loadSessionState('a/b 会话');
   assert.equal(out.sessionId, 'a/b 会话');
-  assert.equal(out.sleepiness, 25);
+  assert.equal(out.sleepiness, 0);
 
   assert.equal(saveSessionState('a/b 会话', {
     sleepiness: 33, emotions: { calm: 0.5, joy: 0.5 }, lastRecallAt: 1720000000000,
@@ -577,7 +577,7 @@ test('saveSessionState / loadSessionState：往返与 sessionId 回填', () => {
   assert.deepEqual(loaded.scheduleItems, [
     { id: 'u1', title: '睡觉', weekday: 2, start: '23:30', end: '07:30', type: 'sleep', note: '' },
   ], 'scheduleItems 往返保留');
-  assert.deepEqual(loaded.sleepinessCfg, { drainPerReplyChar: 0.02 }, 'sleepinessCfg 往返保留');
+  assert.deepEqual(loaded.sleepinessCfg, { drainPerReplyChar: 0.02, idlePerHour: 2 }, 'sleepinessCfg 往返保留');
   assert.equal(loaded.personaEnabled, false, 'personaEnabled 往返保留');
   assert.equal(loaded.randomEventsEnabled, false, 'randomEventsEnabled 往返保留');
   assert.equal(loaded.randomEvents.length, 1, 'randomEvents 往返保留');

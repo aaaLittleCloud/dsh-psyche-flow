@@ -8,7 +8,7 @@
 - `personaEnabled: true`（每会话人格注入开关；全局 config.personaEnabled 废弃为模板值）
 - `randomEventsEnabled: true`
 - `randomEvents: [事件数组]`
-- `emotionCategories: [情绪类别数组]`（每会话递减速率）
+- `emotionCategories: [情绪类别数组]`（每会话情绪保持时长）
 
 以上全部复用既有 sanitize（sanitizeEnergy/sanitizeEvents/sanitizeEmotionConfig 的 categories 部分）。
 
@@ -25,7 +25,7 @@
 ## 3. 接口
 
 - POST /session patch 扩展：`energy`、`personaEnabled`、`randomEventsEnabled`、`randomEvents`、`emotionCategories`（各自 sanitize 后写入会话状态）。
-- 面板各卡保存改走 /session（每会话）：困倦参数、随机事件列表/开关、递减速率、人格开关。
+- 面板各卡保存改走 /session（每会话）：困倦参数、随机事件列表/开关、情绪保持时长、人格开关。
 - config 中同名键保留为**新会话模板**（/config 仍可改，说明"作为新会话默认值"）；`psyche_config_set` 对应键 description 注明。
 
 ## 4. 面板

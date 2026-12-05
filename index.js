@@ -402,7 +402,7 @@ function advancedStateView(sessionId) {
     const base = getSessionState(sessionId);
     const now = Date.now();
     const prevUpdatedAt = Number.isFinite(base.updatedAt) ? base.updatedAt : now;
-    // 会话级设置（SESSION-SCOPED §2）：递减速率与困倦参数读会话状态。
+    // 会话级设置（SESSION-SCOPED §2）：情绪保持时长与困倦参数读会话状态。
     const advM = advanceEmotions(base.emotionCategories, base.emotions, base.updatedAt, now);
     const advE = advanceSleepiness(base, base.sleepinessCfg, mergedSchedule(sessionId), now, config.timezone, config.scheduleTypes);
     let view = {
@@ -458,8 +458,8 @@ function provider(assembly) {
     if (state.injectionEnabled === false) return '';
     const persistedAt = Number.isFinite(state.updatedAt) ? state.updatedAt : now;
 
-    // 1. 时间驱动推进：情绪分布衰减 + 精力恢复/消耗（日程分类率）+ 活动情绪漂移。
-    //    会话级设置（SESSION-SCOPED §2）：递减速率与困倦参数读会话状态。
+    // 1. 时间驱动推进：情绪分布衰减 + 困倦感恢复/消耗（日程分类率）+ 活动情绪漂移。
+    //    会话级设置（SESSION-SCOPED §2）：情绪保持时长与困倦参数读会话状态。
     const prevUpdatedAt = Number.isFinite(state.updatedAt) ? state.updatedAt : now;
     const advM = advanceEmotions(state.emotionCategories, state.emotions, state.updatedAt, now);
     state.emotions = advM.values;
@@ -584,7 +584,7 @@ function buildScheduleSummary(action, cleaned, result, oldItems) {
 
 const scheduleSetTool = {
   name: 'psyche_schedule_set',
-  description: '添加、修改或删除日程（作息表）。默认（scope=session）只改当前会话的专属日程，不影响其他会话；scope=global 会修改所有会话共享的全局主日程，仅在用户明确要求时使用。date 支持今天起未来一年内的任意日期，可一次批量添加多条；weekday 1-7 表示每周循环。type 七类：normal 其他 / sleep 睡眠 / rest 休息 / work 工作 / sport 运动 / social 社交 / leisure 娱乐——睡眠与休息恢复精力，工作/运动/社交/娱乐消耗精力，各类别还会让情绪向对应状态缓慢漂移。',
+  description: '添加、修改或删除日程（作息表）。默认（scope=session）只改当前会话的专属日程，不影响其他会话；scope=global 会修改所有会话共享的全局主日程，仅在用户明确要求时使用。date 支持今天起未来一年内的任意日期，可一次批量添加多条；weekday 1-7 表示每周循环。type 七类：normal 其他 / sleep 睡眠 / rest 休息 / work 工作 / sport 运动 / social 社交 / leisure 娱乐——睡眠与休息降低困倦感，工作/运动/社交/娱乐增加困倦感，各类别还会让情绪向对应状态缓慢漂移。',
   parameters: {
     type: 'object',
     properties: {
@@ -1235,13 +1235,13 @@ const CONFIG_ALLOWED_KEYS = [
 
 const configSetTool = {
   name: 'psyche_config_set',
-  description: '修改自己的心理状态全局设置（仅限安全字段）。可修改：人格提示词与开关（新会话模板/默认值）、时区、注入预算、随机事件开关与列表（新会话模板）、情绪自动更新（开关与混合比）与情绪类别递减速率（新会话模板）、记忆参数、困倦参数（新会话模板）。注意：这些设置只作为新会话的默认值，已有会话的设置按会话独立、不受影响；会话白名单只能由用户自己在设置面板管理，本工具不能修改。',
+  description: '修改自己的心理状态全局设置（仅限安全字段）。可修改：人格提示词与开关（新会话模板/默认值）、时区、注入预算、随机事件开关与列表（新会话模板）、情绪自动更新（开关与混合比）与每类情绪保持时长（新会话模板）、记忆参数、困倦参数（新会话模板）。注意：这些设置只作为新会话的默认值，已有会话的设置按会话独立、不受影响；会话白名单只能由用户自己在设置面板管理，本工具不能修改。',
   parameters: {
     type: 'object',
     properties: {
       patch: {
         type: 'object',
-        description: '要修改的配置字段（persona/personaEnabled/timezone/budgetChars/refreshMinutes/randomEventsEnabled/emotions/memory/sleepinessCfg；sleepinessCfg=回复消耗速率模板（每字 +drainPerReplyChar 困倦感），persona、personaEnabled、randomEvents*、emotions.categories 只作为新会话模板/默认值，不影响已有会话；memory 含 episodic 模板字段（情节记忆：enabled/threshold/maxDayChars/maxTotalChars/tauDays/minRatio，作为新会话默认值）；未知键会被忽略并在结果中提示）',
+        description: '要修改的配置字段（persona/personaEnabled/timezone/budgetChars/refreshMinutes/randomEventsEnabled/emotions/memory/sleepinessCfg；sleepinessCfg=困倦感速率模板（drainPerReplyChar 每字消耗速率、idlePerHour 空闲每小时增长速率 0..20），persona、personaEnabled、randomEvents*、emotions.categories 只作为新会话模板/默认值，不影响已有会话；memory 含 episodic 模板字段（情节记忆：enabled/threshold/maxDayChars/maxTotalChars/tauDays/minRatio，作为新会话默认值）；未知键会被忽略并在结果中提示）',
       },
     },
     required: ['patch'],
@@ -1320,7 +1320,7 @@ const configQueryTool = {
       const lines = [
         `人格：${personaEnabled ? '开启' : '关闭'}${personaEnabled ? personaPreview : ''}`,
         `情绪自动更新：${config.emotions && config.emotions.updateEnabled === true ? '开启' : '关闭'}，混合比 ${Math.round((config.emotions && config.emotions.blend ? config.emotions.blend : 0.6) * 100)}%`,
-        `困倦感：回复每字 +${config.sleepinessCfg ? config.sleepinessCfg.drainPerReplyChar : '—'} 困倦感（模板，恒定清醒基线 25）`,
+        `困倦感：回复每字 +${config.sleepinessCfg ? config.sleepinessCfg.drainPerReplyChar : '—'}、空闲每小时 +${config.sleepinessCfg ? config.sleepinessCfg.idlePerHour ?? 2 : '—'}（模板，只增不减）`,
         `随机事件：${config.randomEventsEnabled === true ? '开启' : '关闭'}，共 ${Array.isArray(config.randomEvents) ? config.randomEvents.length : 0} 个`,
         `记忆：${config.memory && config.memory.enabled === true ? '开启' : '关闭'}，半衰期 ${config.memory ? config.memory.halfLifeDays : '—'} 天，最多召回 ${config.memory ? config.memory.maxRecall : '—'} 条`,
       ];
@@ -2147,7 +2147,12 @@ async function handleSession(_ctx, request) {
     touched = true;
   }
   if (patch.sleepinessCfg !== null && typeof patch.sleepinessCfg === 'object' && !Array.isArray(patch.sleepinessCfg)) {
-    state.sleepinessCfg = sanitizeSleepinessCfg(patch.sleepinessCfg);
+    // 只增不减模型：{drainPerReplyChar, idlePerHour} 两键（idlePerHour=空闲每小时增长，0..20）。
+    const clean = sanitizeSleepinessCfg(patch.sleepinessCfg);
+    if (typeof patch.sleepinessCfg.idlePerHour === 'number' && Number.isFinite(patch.sleepinessCfg.idlePerHour)) {
+      clean.idlePerHour = clamp(patch.sleepinessCfg.idlePerHour, 0, 20);
+    }
+    state.sleepinessCfg = clean;
     touched = true;
   } else if (patch.energy !== null && typeof patch.energy === 'object' && !Array.isArray(patch.energy)) {
     state.sleepinessCfg = sanitizeSleepinessCfg({ drainPerReplyChar: patch.energy.drainPerReplyChar });
@@ -2205,7 +2210,7 @@ async function handleSession(_ctx, request) {
   }
   if (patch.emotionCategories !== undefined && patch.emotionCategories !== null) {
     state.emotionCategories = sanitizeEmotionConfig({ categories: patch.emotionCategories }).categories;
-    state.updatedAt = now; // 新递减速率自此刻生效。
+    state.updatedAt = now; // 新保持时长自此刻生效。
     touched = true;
   }
   // 情节记忆配置（EPISODIC-MEMORY §5）：逐字段钳制。
