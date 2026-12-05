@@ -313,7 +313,7 @@ test('defaultSessionState：§3 字段完整、updatedAt/sleepinessAt 同一时�
     'activeEffects', 'dayDraft', 'dayISO', 'emotionCategories', 'emotions', 'episodes', 'episodic',
     'eventLastHit', 'eventLastMinute', 'injectionEnabled', 'lastCompressDayISO', 'lastMoodUpdate',
     'lastRecallAt', 'memories', 'memoryQuotaUsed', 'memoryQuotaUsedDay', 'moodHistory', 'persona',
-    'personaEnabled', 'randomEvents', 'randomEventsEnabled', 'scheduleItems', 'sessionId',
+    'personaEnabled', 'randomEvents', 'randomEventsEnabled', 'scheduleItems', 'scheduleTypes', 'sessionId',
     'sleepiness', 'sleepinessAt', 'sleepinessCfg', 'updatedAt', 'version',
   ].sort());
   assert.equal(s.version, 1);
@@ -325,6 +325,7 @@ test('defaultSessionState：§3 字段完整、updatedAt/sleepinessAt 同一时�
   assert.equal(s.persona, '');
   assert.equal(s.injectionEnabled, true);
   assert.deepEqual(s.scheduleItems, []);
+  assert.deepEqual(s.scheduleTypes, DEFAULTS.scheduleTypes);
   assert.deepEqual(s.moodHistory, []);
   assert.deepEqual(s.episodic, {
     enabled: true, threshold: 800, maxDayChars: 2000, maxTotalChars: 4000, tauDays: 30, minRatio: 0.1,
@@ -351,13 +352,16 @@ test('defaultSessionState：会话级设置默认值 = config DEFAULTS 模板（
   assert.equal(s.randomEventsEnabled, true);
   assert.deepEqual(s.randomEvents, DEFAULTS.randomEvents);
   assert.deepEqual(s.emotionCategories, DEFAULTS.emotions.categories);
+  assert.deepEqual(s.scheduleTypes, DEFAULTS.scheduleTypes);
   // 深拷贝：修改会话副本不影响全局模板
   s.sleepinessCfg.drainPerReplyChar = 1;
   s.randomEvents[0].name = '被改';
   s.emotionCategories[0].name = '被改';
+  s.scheduleTypes[0].sleepinessPerHour = 99;
   assert.notEqual(DEFAULTS.sleepinessCfg.drainPerReplyChar, 1);
   assert.notEqual(DEFAULTS.randomEvents[0].name, '被改');
   assert.notEqual(DEFAULTS.emotions.categories[0].name, '被改');
+  assert.notEqual(DEFAULTS.scheduleTypes[0].sleepinessPerHour, 99);
 });
 
 test('sanitizeSessionState：结构缺失补默认、旧字段丢弃、非法值钳制', () => {
@@ -444,6 +448,29 @@ test('sanitizeSessionState：scheduleItems 清洗——非法丢弃、≤200 条
   // 上限 200 条
   const many = Array.from({ length: 250 }, (_, i) => ({ title: `t${i}`, weekday: 2, start: '09:00', end: '10:00' }));
   assert.equal(sanitizeSessionState({ scheduleItems: many }).scheduleItems.length, 200);
+});
+
+test('sanitizeSessionState：scheduleTypes 清洗——补全七类、速率钳制、未知 id 丢弃', () => {
+  const s = sanitizeSessionState({
+    scheduleTypes: [
+      { id: 'work', sleepinessPerHour: 99, emotionBias: { calm: 5, junk: 1 } },
+      { id: 'unknown-x', sleepinessPerHour: 5 },
+      { id: 'sport', sleepinessPerHour: -99 },
+    ],
+  });
+  assert.deepEqual(
+    s.scheduleTypes.map((t) => t.id),
+    ['sleep', 'rest', 'work', 'sport', 'social', 'leisure', 'normal'],
+  );
+  const work = s.scheduleTypes.find((t) => t.id === 'work');
+  assert.equal(work.sleepinessPerHour, 20); // 钳制
+  assert.equal(work.emotionBias.calm, 1);
+  assert.equal('junk' in work.emotionBias, false);
+  assert.equal(s.scheduleTypes.find((t) => t.id === 'sport').sleepinessPerHour, -20);
+  assert.equal(s.scheduleTypes.find((t) => t.id === 'sleep').sleepinessPerHour, -12); // 缺省补默认
+  // 缺省/非法 → 完整默认七类
+  assert.deepEqual(sanitizeSessionState(null).scheduleTypes, DEFAULTS.scheduleTypes);
+  assert.deepEqual(sanitizeSessionState({ scheduleTypes: 'x' }).scheduleTypes, DEFAULTS.scheduleTypes);
 });
 
 test('sanitizeSessionState：moodHistory 清洗——新在前、≤10 条、非法丢弃、缺省回空', () => {
@@ -566,6 +593,7 @@ test('saveSessionState / loadSessionState：往返与 sessionId 回填', () => {
     randomEvents: [{ id: 'e1', cron: '0 7 * * *', probability: 0.6 }],
     emotionCategories: [{ id: 'joy', halfLifeHours: 0.5 }],
     moodHistory: [{ at: 1720000000000, reason: '睡了很好的一觉' }],
+    scheduleTypes: [{ id: 'work', sleepinessPerHour: 9, emotionBias: { calm: 0.9 } }],
   }), true);
   assert.equal(fs.existsSync(sessionFile('a/b 会话')), true);
   const loaded = loadSessionState('a/b 会话');
@@ -585,5 +613,8 @@ test('saveSessionState / loadSessionState：往返与 sessionId 回填', () => {
   assert.equal(loaded.randomEvents[0].probability, 0.6);
   assert.equal(loaded.emotionCategories.find((c) => c.id === 'joy').halfLifeHours, 0.5, 'emotionCategories 往返保留');
   assert.deepEqual(loaded.moodHistory, [{ at: 1720000000000, reason: '睡了很好的一觉' }], 'moodHistory 往返保留');
+  assert.equal(loaded.scheduleTypes.find((t) => t.id === 'work').sleepinessPerHour, 9, 'scheduleTypes 往返保留');
+  assert.equal(loaded.scheduleTypes.find((t) => t.id === 'work').emotionBias.calm, 0.9);
+  assert.equal(loaded.scheduleTypes.length, 7);
   assert.equal(loaded.sessionId, 'a/b 会话');
 });

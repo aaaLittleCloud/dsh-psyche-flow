@@ -180,6 +180,21 @@ window.__ModuleLoader__.load({
      * the remainder baseline and never decays). */
     const DEFAULT_HALF_LIFE = { surprise: 1, anger: 2, fear: 3, disgust: 4, contempt: 5, joy: 6, sadness: 8 }
 
+    /** Activity types edited in the sleepiness card (positive = sleepier). */
+    const ACT_RATE_IDS = ['sleep', 'rest', 'work', 'sport', 'social', 'leisure', 'normal']
+    const ACT_RATE_FALLBACK = { sleep: -12, rest: -6, work: 6, sport: 8, social: 3, leisure: 2, normal: 0 }
+
+    function toActRateForm(rawList) {
+      const list = Array.isArray(rawList) ? rawList : []
+      const form = {}
+      for (const id of ACT_RATE_IDS) {
+        const t = list.find((x) => x !== null && typeof x === 'object' && x.id === id)
+        const v = t !== undefined ? Number(t.sleepinessPerHour) : NaN
+        form[id] = String(Number.isFinite(v) ? v : ACT_RATE_FALLBACK[id])
+      }
+      return form
+    }
+
     function toDecayForm(rawCategories) {
       const list = Array.isArray(rawCategories) ? rawCategories : []
       const form = {}
@@ -331,6 +346,9 @@ window.__ModuleLoader__.load({
         calmRemainder: (n) => `平静 = ${n}%`,
         fieldDrain: '回复消耗速率（回复越长越困）',
         fieldIdle: '空闲增长速率（每小时）',
+        actRateTitle: '活动速率',
+        actRateHint: '正向=更困',
+        actRateNames: ['睡眠', '休息', '工作', '运动', '社交', '娱乐', '其他'],
         eventsTitle: '随机事件',
         eventsEnabled: '启用随机事件',
         eventsEmpty: '暂无事件。',
@@ -401,6 +419,7 @@ window.__ModuleLoader__.load({
             lines: [
               '困倦感是单一变量：0 = 完全清醒，100 = 困到极限，默认 0。',
               '困倦只增不减：空闲时每小时缓慢增加、回复增加、工作/运动等增加更多；只有睡眠/休息类日程会让它减少。',
+              '各类活动速率可在困倦感设置里调整（正向=更困，负向=恢复）。',
               '软引导按困倦感每 10 分一档（0-9 精神饱满 … 90+ 困得睁不开眼），困倦越高回复越简短。',
             ],
           },
@@ -549,6 +568,9 @@ window.__ModuleLoader__.load({
         calmRemainder: (n) => `Calm = ${n}%`,
         fieldDrain: 'Reply drain rate (longer replies make you sleepier)',
         fieldIdle: 'Idle increase per hour',
+        actRateTitle: 'Activity rates',
+        actRateHint: 'positive = sleepier',
+        actRateNames: ['Sleep', 'Rest', 'Work', 'Sport', 'Social', 'Leisure', 'Other'],
         eventsTitle: 'Random events',
         eventsEnabled: 'Enable random events',
         eventsEmpty: 'No events.',
@@ -619,6 +641,7 @@ window.__ModuleLoader__.load({
             lines: [
               'Sleepiness is a single value: 0 = wide awake, 100 = exhausted; the default is 0.',
               'It only grows: slowly every idle hour, more with replies, and even more during work/sport; only sleep/rest schedule entries reduce it.',
+              'Each activity\'s rate can be tuned in the sleepiness settings (positive = sleepier, negative = recovery).',
               'Soft guidance has 10 tiers, one per 10 points (0-9 full of energy … 90+ barely keeping your eyes open): the sleepier it gets, the shorter the replies.',
             ],
           },
@@ -1126,6 +1149,7 @@ window.__ModuleLoader__.load({
       const [eventDraft, setEventDraft] = useState([])
       const [evRequiredAttempted, setEvRequiredAttempted] = useState(false)
       const [energyForm, setEnergyForm] = useState({ drainPerReplyChar: '0.01', idlePerHour: '0.5' })
+      const [actRateForm, setActRateForm] = useState(() => toActRateForm(null))
       const [sessionForm, setSessionForm] = useState({ sleepiness: '0' })
       const [emotionForm, setEmotionForm] = useState(() => toEmotionForm(null))
       const [personaForm, setPersonaForm] = useState('')
@@ -1224,7 +1248,10 @@ window.__ModuleLoader__.load({
             setEventDraft(Array.isArray(body.state?.randomEvents) ? body.state.randomEvents.map(toEventDraft) : [])
             setEvRequiredAttempted(false)
           }
-          if (initial || d.energy !== true) setEnergyForm(toEnergyForm(body.state?.sleepinessCfg))
+          if (initial || d.energy !== true) {
+            setEnergyForm(toEnergyForm(body.state?.sleepinessCfg))
+            setActRateForm(toActRateForm(body.state?.scheduleTypes))
+          }
           if (initial || d.session !== true) setSessionForm(toSessionForm(body.state))
           if (initial || d.emotions !== true) setEmotionForm(toEmotionForm(body.state))
           if (initial || d.persona !== true) {
@@ -1434,7 +1461,7 @@ window.__ModuleLoader__.load({
           if (dirtyRef.current.session === true) stash.sleepiness = { ...sessionForm }
           if (dirtyRef.current.emotions === true) stash.emotions = { ...emotionForm }
           if (dirtyRef.current.persona === true) stash.persona = personaForm
-          if (dirtyRef.current.energy === true) stash.energy = { ...energyForm }
+          if (dirtyRef.current.energy === true) stash.energy = { cfg: { ...energyForm }, act: { ...actRateForm } }
           if (dirtyRef.current.decay === true) stash.decay = { ...decayForm }
           if (dirtyRef.current.events === true) stash.events = eventDraft.map((e) => ({ ...e }))
           if (stash.sleepiness !== undefined || stash.emotions !== undefined || stash.persona !== undefined || stash.energy !== undefined || stash.decay !== undefined || stash.events !== undefined) sessionDraftsRef.current.set(previous, stash)
@@ -1482,10 +1509,17 @@ window.__ModuleLoader__.load({
               markDirty('persona', false)
             }
             if (cached.energy !== undefined) {
-              setEnergyForm({ ...cached.energy })
+              if (cached.energy.cfg !== undefined) {
+                setEnergyForm({ ...cached.energy.cfg })
+                setActRateForm(cached.energy.act !== undefined ? { ...cached.energy.act } : toActRateForm(fresh.state?.scheduleTypes))
+              } else {
+                setEnergyForm({ ...cached.energy })
+                setActRateForm(toActRateForm(fresh.state?.scheduleTypes))
+              }
               markDirty('energy', true)
             } else {
               setEnergyForm(toEnergyForm(fresh.state?.sleepinessCfg))
+              setActRateForm(toActRateForm(fresh.state?.scheduleTypes))
               markDirty('energy', false)
             }
             if (cached.decay !== undefined) {
@@ -1509,6 +1543,7 @@ window.__ModuleLoader__.load({
             setEmotionForm(toEmotionForm(fresh.state))
             setPersonaForm(typeof fresh.state?.persona === 'string' ? fresh.state.persona : '')
             setEnergyForm(toEnergyForm(fresh.state?.sleepinessCfg))
+            setActRateForm(toActRateForm(fresh.state?.scheduleTypes))
             setDecayForm(toDecayForm(fresh.state?.emotionCategories))
             setEventDraft(Array.isArray(fresh.state?.randomEvents) ? fresh.state.randomEvents.map(toEventDraft) : [])
             setEvRequiredAttempted(false)
@@ -1539,9 +1574,12 @@ window.__ModuleLoader__.load({
         try {
           const patch = {}
           if (dirtyRef.current.session === true) patch.sleepiness = toNum(sessionForm.sleepiness, 0, 0, 100)
-          if (dirtyRef.current.energy === true) patch.sleepinessCfg = {
-            drainPerReplyChar: toNum(energyForm.drainPerReplyChar, 0.01, 0, 1),
-            idlePerHour: toNum(energyForm.idlePerHour, 0.5, 0, 100),
+          if (dirtyRef.current.energy === true) {
+            patch.sleepinessCfg = {
+              drainPerReplyChar: toNum(energyForm.drainPerReplyChar, 0.01, 0, 1),
+              idlePerHour: toNum(energyForm.idlePerHour, 0.5, 0, 20),
+            }
+            patch.scheduleTypes = ACT_RATE_IDS.map((id) => ({ id, sleepinessPerHour: toNum(actRateForm[id], ACT_RATE_FALLBACK[id], -20, 20) }))
           }
           await api('/session', { method: 'POST', body: JSON.stringify({ sessionId: id, patch }) })
           const stash = sessionDraftsRef.current.get(id)
@@ -2107,6 +2145,13 @@ window.__ModuleLoader__.load({
                       h(Field, { label: copy.fieldIdle },
                         h('input', { name: 'pf-en-idle', className: 'pf-cfg__inp', type: 'number', min: 0, max: 20, step: 0.1, value: energyForm.idlePerHour, onChange: (e) => { setEnergyForm({ ...energyForm, idlePerHour: e.target.value }); markDirty('energy', true) } }),
                       ),
+                    ),
+                    h('p', { className: 'pf-cfg__hint', style: { fontWeight: 500 } }, copy.actRateTitle),
+                    h('p', { className: 'pf-cfg__hint' }, copy.actRateHint),
+                    h('div', { className: 'pf-cfg__grid' },
+                      ACT_RATE_IDS.map((id, i) => h(Field, { key: id, label: copy.actRateNames[i] ?? id },
+                        h('input', { name: `pf-act-${id}`, className: 'pf-cfg__inp', type: 'number', min: -20, max: 20, step: 1, value: actRateForm[id], onChange: (e) => { setActRateForm({ ...actRateForm, [id]: e.target.value }); markDirty('energy', true) } }),
+                      )),
                     ),
                     h('div', { className: 'pf-cfg__actions' },
                       renderMsg('sleep'),

@@ -31,6 +31,7 @@ import {
   loadSessionState,
   sanitizeConfig,
   sanitizeScheduleDoc,
+  sanitizeScheduleTypes,
   sanitizeSessionState,
   saveConfig,
   saveSchedule,
@@ -340,7 +341,7 @@ function getSessionState(sessionId) {
   if (!state.emotions || typeof state.emotions !== 'object') state.emotions = DEFAULT_EMOTIONS();
   if (!state.lastMoodUpdate || typeof state.lastMoodUpdate !== 'object') state.lastMoodUpdate = { at: 0, reason: '' };
   // SESSION-SCOPED §1 迁移补种：读原始 JSON（未经 sanitize）判定旧文件
-  // （sleepinessCfg 缺失），用 config 模板值补入 5 个会话级设置键并一次性落盘。
+  // （sleepinessCfg 缺失），用 config 模板值补入 6 个会话级设置键并一次性落盘。
   try {
     let raw = null;
     try {
@@ -361,7 +362,18 @@ function getSessionState(sessionId) {
         state.randomEvents = Array.isArray(config.randomEvents)
           ? config.randomEvents.map((event) => ({ ...event }))
           : [];
+        // 会话级日程类型速率：config.scheduleTypes 深拷贝补入（与其余键同批一次落盘）。
+        state.scheduleTypes = Array.isArray(config.scheduleTypes)
+          ? config.scheduleTypes.map((type) => ({ ...type }))
+          : [];
       }
+      sessionCache.set(sessionId, state);
+      saveSessionState(sessionId, state);
+    } else if (!Array.isArray(state.scheduleTypes) || state.scheduleTypes.length === 0) {
+      // 新字段单独缺失（旧文件已有 sleepinessCfg 但无 scheduleTypes）→ 模板补入。
+      state.scheduleTypes = Array.isArray(config.scheduleTypes)
+        ? config.scheduleTypes.map((type) => ({ ...type }))
+        : [];
       sessionCache.set(sessionId, state);
       saveSessionState(sessionId, state);
     }
@@ -373,7 +385,7 @@ function getSessionState(sessionId) {
 }
 
 /**
- * 日程分类情绪漂移（SCHEDULE-TYPES §2/§4）：当前活动条目在 config.scheduleTypes
+ * 日程分类情绪漂移（SCHEDULE-TYPES §2/§4）：当前活动条目在会话级 scheduleTypes
  * 中有非 null emotionBias 时，情绪分布以 0.20/小时混合率向 bias 漂移
  * （系数钳 ≤0.8）；elapsedHours ≤0 不漂移。漂移前的 updatedAt 须由调用方传入。
  */
@@ -381,7 +393,9 @@ function applyActivityEmotionDrift(state, now, prevUpdatedAt, sessionId) {
   try {
     const activity = currentActivity(mergedSchedule(sessionId), now, config.timezone);
     if (!activity || activity.kind !== 'item') return;
-    const defs = Array.isArray(config.scheduleTypes) ? config.scheduleTypes : [];
+    // 会话级速率（config.scheduleTypes 仅作模板/兜底）。
+    const defs = Array.isArray(state.scheduleTypes) ? state.scheduleTypes
+      : (Array.isArray(config.scheduleTypes) ? config.scheduleTypes : []);
     const typeDef = defs.find((def) => def && def.id === activity.item.type);
     if (!typeDef || !typeDef.emotionBias || typeof typeDef.emotionBias !== 'object') return;
     const elapsedHours = (now - prevUpdatedAt) / 3600e3;
@@ -404,7 +418,7 @@ function advancedStateView(sessionId) {
     const prevUpdatedAt = Number.isFinite(base.updatedAt) ? base.updatedAt : now;
     // 会话级设置（SESSION-SCOPED §2）：情绪保持时长与困倦参数读会话状态。
     const advM = advanceEmotions(base.emotionCategories, base.emotions, base.updatedAt, now);
-    const advE = advanceSleepiness(base, base.sleepinessCfg, mergedSchedule(sessionId), now, config.timezone, config.scheduleTypes);
+    const advE = advanceSleepiness(base, base.sleepinessCfg, mergedSchedule(sessionId), now, config.timezone, base.scheduleTypes);
     let view = {
       ...base,
       emotions: advM.values,
@@ -464,7 +478,7 @@ function provider(assembly) {
     const advM = advanceEmotions(state.emotionCategories, state.emotions, state.updatedAt, now);
     state.emotions = advM.values;
     state.updatedAt = advM.updatedAt;
-    const advE = advanceSleepiness(state, state.sleepinessCfg, mergedSchedule(sessionId), now, config.timezone, config.scheduleTypes);
+    const advE = advanceSleepiness(state, state.sleepinessCfg, mergedSchedule(sessionId), now, config.timezone, state.scheduleTypes);
     state.sleepiness = advE.sleepiness;
     state.sleepinessAt = advE.sleepinessAt;
     applyActivityEmotionDrift(state, now, prevUpdatedAt, sessionId);
@@ -1228,20 +1242,93 @@ const CONFIG_ALLOWED_KEYS = [
   'budgetChars',
   'refreshMinutes',
   'sleepinessCfg',
+  'scheduleTypes',
   'randomEventsEnabled',
   'emotions',
   'memory',
 ];
 
+/** 会话级键（scope=session 时写入当前会话状态；scope=template 时写全局模板）。 */
+const SESSION_SCOPED_CONFIG_KEYS = [
+  'persona',
+  'personaEnabled',
+  'sleepinessCfg',
+  'scheduleTypes',
+  'randomEventsEnabled',
+  'randomEvents',
+  'emotionCategories',
+];
+
+/** 会话级设置写入（config_set scope=session）：返回错误说明或空串（成功）。 */
+function applySessionScopedConfigPatch(state, patch) {
+  for (const key of Object.keys(patch)) {
+    const value = patch[key];
+    if (key === 'persona' && typeof value === 'string') {
+      state.persona = [...value.trim()].slice(0, 2000).join('');
+    } else if (key === 'personaEnabled' && typeof value === 'boolean') {
+      state.personaEnabled = value;
+    } else if (key === 'sleepinessCfg' && value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      const clean = sanitizeSleepinessCfg(value);
+      if (typeof value.idlePerHour === 'number' && Number.isFinite(value.idlePerHour)) {
+        clean.idlePerHour = clamp(value.idlePerHour, 0, 20);
+      }
+      state.sleepinessCfg = clean;
+    } else if (key === 'scheduleTypes' && Array.isArray(value)) {
+      const current = Array.isArray(state.scheduleTypes) ? state.scheduleTypes : [];
+      const merged = current.map((type) => ({ ...type }));
+      for (const incoming of value) {
+        if (incoming === null || typeof incoming !== 'object' || Array.isArray(incoming) || typeof incoming.id !== 'string' || incoming.id === '') {
+          return 'scheduleTypes 条目必须是含 id 的对象';
+        }
+        const index = merged.findIndex((type) => type.id === incoming.id);
+        if (index === -1) merged.push({ ...incoming });
+        else merged[index] = { ...merged[index], ...incoming };
+      }
+      state.scheduleTypes = sanitizeScheduleTypes(merged);
+    } else if (key === 'randomEventsEnabled' && typeof value === 'boolean') {
+      state.randomEventsEnabled = value;
+    } else if (key === 'randomEvents' && Array.isArray(value)) {
+      if (value.length > 50) return 'randomEvents 不能超过 50 个';
+      for (const event of value) {
+        if (event === null || typeof event !== 'object' || Array.isArray(event)) return 'randomEvents 条目必须是对象';
+        if (typeof event.id !== 'string' || event.id.trim() === '') return 'randomEvents 条目缺少 id';
+        if (typeof event.name !== 'string' || event.name.trim() === '') return 'randomEvents 条目缺少 name';
+        if (typeof event.text !== 'string' || event.text.trim() === '') return `randomEvents 条目「${event.name}」缺少 text`;
+        if (typeof event.cron === 'string' && event.cron.trim() !== '' && parseCron(event.cron.trim()) === null) {
+          return `randomEvents 条目「${event.name}」的 cron 无效`;
+        }
+      }
+      try {
+        const group = validateEventGroups(value);
+        if (group && group.ok === false) return group.error || '随机事件互斥组配置无效';
+      } catch (error) {
+        recordError(`事件组校验失败：${errorMessage(error)}`);
+      }
+      state.randomEvents = sanitizeEvents(value);
+    } else if (key === 'emotionCategories') {
+      state.emotionCategories = sanitizeEmotionConfig({ categories: value }).categories;
+    } else {
+      return `未知会话键：${key}`;
+    }
+  }
+  state.updatedAt = Date.now();
+  return '';
+}
+
 const configSetTool = {
   name: 'psyche_config_set',
-  description: '修改自己的心理状态全局设置（仅限安全字段）。可修改：人格提示词与开关（新会话模板/默认值）、时区、注入预算、随机事件开关与列表（新会话模板）、情绪自动更新（开关与混合比）与每类情绪保持时长（新会话模板）、记忆参数、困倦参数（新会话模板）。注意：这些设置只作为新会话的默认值，已有会话的设置按会话独立、不受影响；会话白名单只能由用户自己在设置面板管理，本工具不能修改。',
+  description: '修改自己的心理状态全局设置（仅限安全字段）。可修改：人格提示词与开关（新会话模板/默认值）、时区、注入预算、随机事件开关与列表（新会话模板）、情绪自动更新（开关与混合比）与每类情绪保持时长（新会话模板）、记忆参数、困倦参数（新会话模板）、日程类型速率 scheduleTypes（新会话模板，按类型 id 配置每时困倦增减与情绪偏向）。注意：这些设置只作为新会话的默认值，已有会话的设置按会话独立、不受影响；会话白名单只能由用户自己在设置面板管理，本工具不能修改。',
   parameters: {
     type: 'object',
     properties: {
+      scope: {
+        type: 'string',
+        enum: ['session', 'template'],
+        description: 'session=写入当前会话自己的设置（默认；persona/personaEnabled/sleepinessCfg/scheduleTypes/randomEvents*/emotionCategories 写入本会话，其余键仍写全局）；template=全部写入全局模板（仅作为新会话默认值）',
+      },
       patch: {
         type: 'object',
-        description: '要修改的配置字段（persona/personaEnabled/timezone/budgetChars/refreshMinutes/randomEventsEnabled/emotions/memory/sleepinessCfg；sleepinessCfg=困倦感速率模板（drainPerReplyChar 每字消耗速率、idlePerHour 空闲每小时增长速率 0..20），persona、personaEnabled、randomEvents*、emotions.categories 只作为新会话模板/默认值，不影响已有会话；memory 含 episodic 模板字段（情节记忆：enabled/threshold/maxDayChars/maxTotalChars/tauDays/minRatio，作为新会话默认值）；未知键会被忽略并在结果中提示）',
+        description: '要修改的配置字段（persona/personaEnabled/timezone/budgetChars/refreshMinutes/randomEvents*/emotions/memory/sleepinessCfg/scheduleTypes/emotionCategories；sleepinessCfg=困倦感速率（drainPerReplyChar 每字消耗、idlePerHour 空闲每小时增长 0..20），scheduleTypes=日程类型速率（按类型 id 的每时困倦增减与情绪偏向），memory 含 episodic 模板字段（情节记忆：enabled/threshold/maxDayChars/maxTotalChars/tauDays/minRatio）；未知键会被忽略并在结果中提示）',
       },
     },
     required: ['patch'],
@@ -1264,6 +1351,7 @@ const configSetTool = {
       if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
         return { ok: false, summary: 'patch 必须是对象' };
       }
+      const scope = args && args.scope === 'template' ? 'template' : 'session';
       const filtered = {};
       const ignored = [];
       for (const key of Object.keys(patch)) {
@@ -1273,18 +1361,53 @@ const configSetTool = {
       if (Object.keys(filtered).length === 0) {
         return { ok: false, summary: ignored.length > 0 ? `没有可修改的字段（未知键：${ignored.join('、')}）` : 'patch 不能为空' };
       }
-      let next;
-      try {
-        next = sanitizeConfig(deepMerge(config, filtered));
-      } catch (error) {
-        return { ok: false, summary: `配置无效：${errorMessage(error)}` };
+
+      const sessionKeys = Object.keys(filtered).filter((key) => SESSION_SCOPED_CONFIG_KEYS.includes(key));
+      const templateKeys = Object.keys(filtered).filter((key) => !SESSION_SCOPED_CONFIG_KEYS.includes(key));
+      const parts = [];
+
+      // 会话级键：scope=session → 当前会话状态；scope=template → 全局模板。
+      if (scope === 'session' && sessionKeys.length > 0) {
+        const sessionId = toolSessionId;
+        if (sessionId === '') {
+          return { ok: false, summary: '无法确定当前会话，请稍后重试（scope=session 需要在本会话中调用）' };
+        }
+        const state = getSessionState(sessionId);
+        const sessionPatch = {};
+        for (const key of sessionKeys) sessionPatch[key] = filtered[key];
+        const appliedError = applySessionScopedConfigPatch(state, sessionPatch);
+        if (appliedError !== '') return { ok: false, summary: appliedError };
+        sessionCache.set(sessionId, state);
+        if (!saveSessionState(sessionId, state)) {
+          return { ok: false, summary: '会话设置保存失败，请稍后再试' };
+        }
+        parts.push(`已写入本会话设置：${sessionKeys.join('、')}`);
+      } else if (scope === 'template' && sessionKeys.length > 0) {
+        templateKeys.push(...sessionKeys);
       }
-      if (!saveConfig(next)) {
-        return { ok: false, summary: '配置保存失败，请稍后再试' };
+
+      // 全局键/模板：写 config。
+      if (templateKeys.length > 0) {
+        const templatePatch = {};
+        for (const key of templateKeys) templatePatch[key] = filtered[key];
+        let next;
+        try {
+          next = sanitizeConfig(deepMerge(config, templatePatch));
+        } catch (error) {
+          return { ok: false, summary: `配置无效：${errorMessage(error)}` };
+        }
+        if (!saveConfig(next)) {
+          return { ok: false, summary: '配置保存失败，请稍后再试' };
+        }
+        config = next;
+        parts.push(`已写入全局模板：${templateKeys.join('、')}`);
       }
-      config = next;
-      const summary = `已更新配置：${Object.keys(filtered).join('、')}${ignored.length > 0 ? `；已忽略未知键：${ignored.join('、')}` : ''}`;
-      recordTool(toolSessionId, 'config:set', summary);
+
+      if (parts.length === 0) {
+        return { ok: false, summary: '没有发生任何变更' };
+      }
+      const summary = `${parts.join('；')}${ignored.length > 0 ? `；已忽略未知键：${ignored.join('、')}` : ''}`;
+      recordTool(toolSessionId, `config:set:${scope}`, summary);
       return { ok: true, summary };
     } catch (error) {
       recordError(`psyche_config_set 执行失败：${errorMessage(error)}`);
@@ -1494,7 +1617,7 @@ function onSessionEvent(session, event) {
 
     if (!isAssistant) return;
     // 先把困倦感推进到回复时刻（按日程类型结算增减），再叠加回复消耗（正向=更困）。
-    const advE = advanceSleepiness(state, state.sleepinessCfg, mergedSchedule(sessionId), now, config.timezone, config.scheduleTypes);
+    const advE = advanceSleepiness(state, state.sleepinessCfg, mergedSchedule(sessionId), now, config.timezone, state.scheduleTypes);
     state.sleepiness = advE.sleepiness;
     state.sleepinessAt = advE.sleepinessAt;
     state.sleepiness = drainForReply(state, state.sleepinessCfg, [...text].length);
@@ -2211,6 +2334,24 @@ async function handleSession(_ctx, request) {
   if (patch.emotionCategories !== undefined && patch.emotionCategories !== null) {
     state.emotionCategories = sanitizeEmotionConfig({ categories: patch.emotionCategories }).categories;
     state.updatedAt = now; // 新保持时长自此刻生效。
+    touched = true;
+  }
+  // 会话级日程类型速率：数组 → 按 id 与现有合并（提供的替换、未提供的保留）→ sanitize 写入。
+  if (patch.scheduleTypes !== undefined && patch.scheduleTypes !== null) {
+    if (!Array.isArray(patch.scheduleTypes)) {
+      return badRequest('session-invalid', 'scheduleTypes 必须是数组');
+    }
+    const current = Array.isArray(state.scheduleTypes) ? state.scheduleTypes : [];
+    const merged = current.map((type) => ({ ...type }));
+    for (const incoming of patch.scheduleTypes) {
+      if (incoming === null || typeof incoming !== 'object' || Array.isArray(incoming) || typeof incoming.id !== 'string' || incoming.id === '') {
+        return badRequest('session-invalid', 'scheduleTypes 条目必须是含 id 的对象');
+      }
+      const index = merged.findIndex((type) => type.id === incoming.id);
+      if (index === -1) merged.push({ ...incoming });
+      else merged[index] = { ...merged[index], ...incoming };
+    }
+    state.scheduleTypes = sanitizeScheduleTypes(merged);
     touched = true;
   }
   // 情节记忆配置（EPISODIC-MEMORY §5）：逐字段钳制。

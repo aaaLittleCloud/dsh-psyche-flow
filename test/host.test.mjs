@@ -1242,8 +1242,8 @@ test('psyche_config_set/query：合法 patch 生效、未知键忽略、whitelis
     const badPatch = await setTool.def.execute({ patch: '不是对象' });
     assert.equal(badPatch.ok, false);
 
-    // 未知键忽略并提示；whitelist 属未知键被拒（不生效）。
-    const mixed = await setTool.def.execute({ patch: { persona: '新的自己', whitelist: ['hacker-1'], allSessions: true, foo: 1 } });
+    // 未知键忽略并提示；whitelist 属未知键被拒（不生效）。scope=template 写全局模板。
+    const mixed = await setTool.def.execute({ scope: 'template', patch: { persona: '新的自己', whitelist: ['hacker-1'], allSessions: true, foo: 1 } });
     assert.equal(mixed.ok, true, mixed.summary);
     assert.ok(mixed.summary.includes('已忽略未知键'), mixed.summary);
     assert.ok(mixed.summary.includes('whitelist'), 'whitelist 键被拒并在 summary 提示');
@@ -1267,6 +1267,106 @@ test('psyche_config_set/query：合法 patch 生效、未知键忽略、whitelis
     assert.ok(query.summary.includes('随机事件'), query.summary);
     assert.ok(query.summary.includes('记忆'), query.summary);
     assert.ok(query.summary.includes('白名单'), query.summary);
+  });
+});
+
+test('psyche_config_set scope：缺省=session 写会话、template 写模板、混合键分流、空会话拒绝', async () => {
+  await withCtx([], async ({ registrations }) => {
+    await callRoute(registrations, `${BASE}/config`, { method: 'POST', body: { whitelist: ['scfg-1'] } });
+    const setTool = registrations.tools.find((t) => t.def.name === 'psyche_config_set');
+    setTool.options.when({ agent: { session: { id: 'scfg-1' } } }); // 设置 toolSessionId
+
+    // 空会话（toolSessionId 未设置）scope=session 会话键 → 拒绝。用另一个不经过 when 的实例不可行，
+    // 通过新建 withCtx 验证（本用例末尾）。先验证缺省 scope=session。
+    const sessionSet = await setTool.def.execute({ patch: { scheduleTypes: [{ id: 'sleep', name: '睡眠', sleepinessPerHour: -10, emotionBias: null }] } });
+    assert.equal(sessionSet.ok, true, sessionSet.summary);
+    assert.ok(sessionSet.summary.includes('已写入本会话设置'), sessionSet.summary);
+    const stateBody = await (await callRoute(registrations, `${BASE}/state?session=scfg-1`, { method: 'GET' })).json();
+    const sleepType = stateBody.state.scheduleTypes.find((t) => t.id === 'sleep');
+    assert.equal(sleepType.sleepinessPerHour, -10, '会话 scheduleTypes 生效');
+    const cfgBody = await (await callRoute(registrations, `${BASE}/config`, { method: 'GET' })).json();
+    const cfgSleep = cfgBody.config.scheduleTypes.find((t) => t.id === 'sleep');
+    assert.notEqual(cfgSleep.sleepinessPerHour, -10, 'config 模板未被改动');
+
+    // scope=template 改模板（会话状态不变）。
+    const templateSet = await setTool.def.execute({ scope: 'template', patch: { scheduleTypes: [{ id: 'sleep', name: '睡眠', sleepinessPerHour: -8, emotionBias: null }] } });
+    assert.equal(templateSet.ok, true, templateSet.summary);
+    assert.ok(templateSet.summary.includes('已写入全局模板'), templateSet.summary);
+    const cfgAfter2 = await (await callRoute(registrations, `${BASE}/config`, { method: 'GET' })).json();
+    assert.equal(cfgAfter2.config.scheduleTypes.find((t) => t.id === 'sleep').sleepinessPerHour, -8, '模板已更新');
+    const stateBody2 = await (await callRoute(registrations, `${BASE}/state?session=scfg-1`, { method: 'GET' })).json();
+    assert.equal(stateBody2.state.scheduleTypes.find((t) => t.id === 'sleep').sleepinessPerHour, -10, '会话状态不受模板写入影响');
+
+    // 混合键（会话键 + 全局键）两种 scope 各自正确。
+    const mixedSession = await setTool.def.execute({ patch: { persona: '会话人格', timezone: 'Asia/Tokyo' } });
+    assert.equal(mixedSession.ok, true, mixedSession.summary);
+    assert.ok(mixedSession.summary.includes('已写入本会话设置') && mixedSession.summary.includes('已写入全局模板'), '混合 summary 分别列出');
+    const mixedState = await (await callRoute(registrations, `${BASE}/state?session=scfg-1`, { method: 'GET' })).json();
+    assert.equal(mixedState.state.persona, '会话人格', 'persona 写会话');
+    const mixedCfg = await (await callRoute(registrations, `${BASE}/config`, { method: 'GET' })).json();
+    assert.equal(mixedCfg.config.timezone, 'Asia/Tokyo', 'timezone 写全局');
+
+    // scope=template 的会话键写模板。
+    const mixedTemplate = await setTool.def.execute({ scope: 'template', patch: { persona: '模板人格', timezone: 'Asia/Shanghai' } });
+    assert.equal(mixedTemplate.ok, true, mixedTemplate.summary);
+    assert.ok(!mixedTemplate.summary.includes('已写入本会话设置'), 'template 无会话写入说明');
+    const mixedCfg2 = await (await callRoute(registrations, `${BASE}/config`, { method: 'GET' })).json();
+    assert.equal(mixedCfg2.config.persona, '模板人格', 'template 的 persona 写全局');
+    assert.equal(mixedCfg2.config.timezone, 'Asia/Shanghai', 'timezone 写全局');
+  });
+});
+
+test('psyche_config_set scope=session：toolSessionId 空 → ok:false', async () => {
+  await withCtx([], async ({ registrations }) => {
+    await callRoute(registrations, `${BASE}/config`, { method: 'POST', body: { whitelist: ['scfg-2'] } });
+    const setTool = registrations.tools.find((t) => t.def.name === 'psyche_config_set');
+    const result = await setTool.def.execute({ patch: { persona: '无人会话' } });
+    assert.equal(result.ok, false);
+    assert.ok(result.summary.includes('无法确定当前会话'), result.summary);
+  });
+});
+
+test('POST /session scheduleTypes：按 id 合并、非数组 400、推进用会话速率', async () => {
+  await withCtx([], async ({ registrations }) => {
+    await callRoute(registrations, `${BASE}/config`, { method: 'POST', body: { whitelist: ['st-1'] } });
+
+    // 非数组 → 400。
+    const bad = await callRoute(registrations, `${BASE}/session`, { method: 'POST', body: { sessionId: 'st-1', patch: { scheduleTypes: { id: 'sleep' } } } });
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).code, 'session-invalid');
+
+    // 按 id 合并：只改 work，其余保留（sleep 仍默认 −12）。
+    const res = await callRoute(registrations, `${BASE}/session`, {
+      method: 'POST',
+      body: { sessionId: 'st-1', patch: { scheduleTypes: [{ id: 'work', name: '工作', sleepinessPerHour: 8, emotionBias: null }] } },
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.state.scheduleTypes.find((t) => t.id === 'work').sleepinessPerHour, 8, 'work 已更新');
+    assert.equal(body.state.scheduleTypes.find((t) => t.id === 'sleep').sleepinessPerHour, -12, '未提供的 sleep 保留默认');
+
+    // 推进用会话速率：2h 前 + work 日程 → 0 + 8×2 ≈ 16（新基线 0）。
+    seedState('st-2', { updatedAt: Date.now() - 2 * 3600e3, sleepinessAt: Date.now() - 2 * 3600e3 });
+    await callRoute(registrations, `${BASE}/config`, { method: 'POST', body: { whitelist: ['st-1', 'st-2'] } });
+    await callRoute(registrations, `${BASE}/schedule`, { method: 'POST', body: { action: 'replace', items: [coveringEntry('work-now', '赶工', 'work')] } });
+    await callRoute(registrations, `${BASE}/session`, {
+      method: 'POST',
+      body: { sessionId: 'st-2', patch: { scheduleTypes: [{ id: 'work', name: '工作', sleepinessPerHour: 8, emotionBias: null }] } },
+    });
+    const advanced = await (await callRoute(registrations, `${BASE}/state?session=st-2`, { method: 'GET' })).json();
+    assert.ok(advanced.state.sleepiness > 15 && advanced.state.sleepiness < 17, `工作 2h 用会话速率 8/h → ≈16（实际 ${advanced.state.sleepiness}）`);
+  });
+});
+
+test('scheduleTypes 迁移补种：旧文件缺 scheduleTypes → 模板补入一次落盘', async () => {
+  await withCtx([], async ({ registrations }) => {
+    // 旧文件（无 sleepinessCfg → 触发 6 键同批补种）。
+    seedState('mig-st', { updatedAt: Date.now(), energy: 55, energyAt: Date.now(), memories: [] });
+    await callRoute(registrations, `${BASE}/config`, { method: 'POST', body: { whitelist: ['mig-st'] } });
+    const body = await (await callRoute(registrations, `${BASE}/state?session=mig-st`, { method: 'GET' })).json();
+    assert.ok(Array.isArray(body.state.scheduleTypes) && body.state.scheduleTypes.length === 7, 'scheduleTypes 补种 7 类');
+    const work = body.state.scheduleTypes.find((t) => t.id === 'work');
+    assert.equal(work.sleepinessPerHour, 6, '补种值来自 config 模板（work +6/h）');
   });
 });
 
